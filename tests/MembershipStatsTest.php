@@ -843,6 +843,34 @@ class MembershipStatsTest extends NJILGA_TestCase {
         $this->assertSame( [ 'Exempt', 'info' ], MyNJILGA_Members_Data::dues_pill( 'none', true ) );
     }
 
+    /** An inactive Past President / Senior Trustee owes nothing at all: say so, apart from a plain Exempt one. */
+    public function test_exempt_and_inactive_reads_exempt_inactive(): void {
+        $this->assertSame( [ 'Exempt (Inactive)', 'info' ], MyNJILGA_Members_Data::dues_pill( 'exempt', false, true ), 'Companies: state alone is exempt' );
+        $this->assertSame( [ 'Exempt (Inactive)', 'info' ], MyNJILGA_Members_Data::dues_pill( 'exempt', true, true ) );
+        $this->assertSame( [ 'Exempt', 'info' ], MyNJILGA_Members_Data::dues_pill( 'exempt', true, false ), 'exempt but not inactive is unchanged' );
+        $this->assertSame( [ 'Exempt', 'info' ], MyNJILGA_Members_Data::dues_pill( 'active', true, true ), 'payment beats the Inactive tag' );
+        $this->assertSame( [ 'Inactive', 'muted' ], MyNJILGA_Members_Data::dues_pill( 'inactive', false, true ), 'a plain inactive member is still just Inactive' );
+        $this->assertSame( [ 'Exempt (Inactive)', '#2271b1' ], MyNJILGA_Members_Data::dues_export( 'exempt', true, true ) );
+    }
+
+    public function test_trustee_and_company_rows_carry_the_inactive_flag(): void {
+        $data = [ 'contacts' => [
+            1 => [ 'id' => 1, 'name' => 'Pat Roe', 'first_name' => 'Pat', 'last_name' => 'Roe', 'email' => 'p@x.test', 'firm_ids' => [], 'is_trustee' => true, 'trustee_role' => 'Past President', 'role_tags' => [ 'past-president' ], 'state' => 'exempt', 'exempt' => true, 'inactive' => true ],
+            2 => [ 'id' => 2, 'name' => 'Sam Poe', 'first_name' => 'Sam', 'last_name' => 'Poe', 'email' => 's@x.test', 'firm_ids' => [], 'is_trustee' => true, 'trustee_role' => 'Past President', 'role_tags' => [ 'past-president' ], 'state' => 'exempt', 'exempt' => true, 'inactive' => false ],
+        ], 'firms' => [ 7 => [ 'name' => 'Acme', 'contact_ids' => [ 1, 2 ] ] ] ];
+        $rows = MyNJILGA_Members_Data::trustee_rows( $data, $this->url(), $this->fallback() );
+        $by   = [];
+        foreach ( $rows as $r ) {
+            $by[ $r['subscriber_id'] ] = $r;
+        }
+        $this->assertTrue( $by[1]['is_inactive'] );
+        $this->assertFalse( $by[2]['is_inactive'] );
+        $this->assertSame( 'Exempt (Inactive)', MyNJILGA_Members_Data::dues_pill( $by[1]['state'], $by[1]['is_exempt'], $by[1]['is_inactive'] )[0] );
+
+        $firm = MyNJILGA_Members_Data::bucket_companies( $data, $this->url() )['buckets']['0'][0]['members'];
+        $this->assertSame( [ true, false ], array_column( $firm, 'is_inactive' ) );
+    }
+
     public function test_firm_label_uses_the_roster_and_only_falls_back_off_it(): void {
         $firms = [ 10 => [ 'name' => 'Alpha LLP' ], 14 => [ 'name' => 'Zeta LLP' ], 20 => [ 'name' => '' ] ];
         $fb    = $this->fallback();
@@ -900,7 +928,7 @@ class MembershipStatsTest extends NJILGA_TestCase {
         }
         $this->assertSame( [ 2, 5, 6, 15, 16 ], $this->sorted_keys( $by ), 'Trustee 2, Senior Trustee 5, Past President 6, Trustees 15 and 16 — whatever their status or dues' );
         $this->assertSame(
-            [ 'subscriber_id', 'member', 'member_url', 'first_name', 'last_name', 'email', 'firm', 'is_paid', 'is_unpaid', 'is_exempt', 'state', 'trustee_status', 'payment_method' ],
+            [ 'subscriber_id', 'member', 'member_url', 'first_name', 'last_name', 'email', 'firm', 'is_paid', 'is_unpaid', 'is_exempt', 'is_inactive', 'state', 'trustee_status', 'payment_method' ],
             array_keys( $rows[0] )
         );
 
@@ -951,7 +979,7 @@ class MembershipStatsTest extends NJILGA_TestCase {
         $delta = $r['buckets']['0'][0];
         $this->assertSame( 0, $delta['paid_count'] );
         $this->assertSame( 2, $delta['total_count'] );
-        $this->assertSame( [ 'name', 'url', 'is_paid', 'state' ], array_keys( $delta['members'][0] ) );
+        $this->assertSame( [ 'name', 'url', 'is_paid', 'state', 'is_inactive' ], array_keys( $delta['members'][0] ) );
         $this->assertSame( [ 'expired', 'none' ], array_map( static function ( $m ) { return $m['state']; }, $delta['members'] ) );
         $this->assertFalse( $delta['members'][0]['is_paid'] );
         $this->assertSame( 'admin/contact/9', $delta['members'][0]['url'] );

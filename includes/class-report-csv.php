@@ -99,7 +99,7 @@ class MyNJILGA_Report_Csv {
                         $c['paid_count'],
                         $c['total_count'],
                         $m['name'],
-                        MyNJILGA_Members_Data::dues_pill( (string) $m['state'] )[0],
+                        MyNJILGA_Members_Data::dues_pill( (string) $m['state'], false, ! empty( $m['is_inactive'] ) )[0],
                     ] );
                 }
             }

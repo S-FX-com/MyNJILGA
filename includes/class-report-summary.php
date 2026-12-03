@@ -174,7 +174,7 @@ class MyNJILGA_Report_Summary {
         }
 
         foreach ( $rows as $r ) {
-            [ $dues, $colour ] = MyNJILGA_Members_Data::dues_export( (string) $r['state'], ! empty( $r['is_exempt'] ) );
+            [ $dues, $colour ] = MyNJILGA_Members_Data::dues_export( (string) $r['state'], ! empty( $r['is_exempt'] ), ! empty( $r['is_inactive'] ) );
             printf(
                 '<tr><td>%s</td><td>%s</td><td>%s</td><td style="font-weight:bold;color:%s">%s</td><td>%s</td></tr>',
                 MyNJILGA_Report_Xls::xls( $r['member'] ),
@@ -226,7 +226,7 @@ class MyNJILGA_Report_Summary {
                     continue;
                 }
                 foreach ( $c['members'] as $m ) {
-                    [ $dues, $colour ] = MyNJILGA_Members_Data::dues_export( (string) $m['state'] );
+                    [ $dues, $colour ] = MyNJILGA_Members_Data::dues_export( (string) $m['state'], false, ! empty( $m['is_inactive'] ) );
                     printf(
                         '<tr><td>%s</td><td>%s</td><td style="font-weight:bold;color:%s">%s</td></tr>',
                         MyNJILGA_Report_Xls::xls( $c['name'] ),

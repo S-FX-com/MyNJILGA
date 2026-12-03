@@ -76,7 +76,7 @@ class MyNJILGA_Page_Companies {
                         );
                         $first = false;
                     }
-                    [ $dues_label, $dues_variant ] = MyNJILGA_Members_Data::dues_pill( $m['state'] );
+                    [ $dues_label, $dues_variant ] = MyNJILGA_Members_Data::dues_pill( $m['state'], false, ! empty( $m['is_inactive'] ) );
                     printf(
                         '<td><a href="%s">%s</a></td><td>%s</td></tr>',
                         esc_url( $m['url'] ),

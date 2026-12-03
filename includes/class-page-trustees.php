@@ -66,7 +66,7 @@ class MyNJILGA_Page_Trustees {
         }
 
         foreach ( $rows as $r ) {
-            [ $dues_label, $dues_variant ] = MyNJILGA_Members_Data::dues_pill( $r['state'], $r['is_exempt'] );
+            [ $dues_label, $dues_variant ] = MyNJILGA_Members_Data::dues_pill( $r['state'], $r['is_exempt'], ! empty( $r['is_inactive'] ) );
             printf(
                 '<tr><td><a href="%s">%s</a></td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>',
                 esc_url( $r['member_url'] ),

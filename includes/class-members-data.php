@@ -63,7 +63,7 @@ class MyNJILGA_Members_Data {
      * shown as Exempt, not as Paid or Unpaid (see dues_pill()). `state` is
      * the raw standing for the rows that are none of the three.
      *
-     * @return array<int,array{member:string,member_url:string,first_name:string,last_name:string,email:string,firm:string,is_paid:bool,is_unpaid:bool,is_exempt:bool,state:string,trustee_status:string,payment_method:string,subscriber_id:int}>
+     * @return array<int,array{member:string,member_url:string,first_name:string,last_name:string,email:string,firm:string,is_paid:bool,is_unpaid:bool,is_exempt:bool,is_inactive:bool,state:string,trustee_status:string,payment_method:string,subscriber_id:int}>
      */
     public static function get_trustees( ?int $year = null ): array {
         return self::trustee_rows( MyNJILGA_Membership_Stats::data( $year ), self::url_builder(), self::firm_fallback() );
@@ -82,7 +82,7 @@ class MyNJILGA_Members_Data {
      * (`state` carries the full standing).
      *
      * @return array{
-     *   buckets: array<string, array<int,array{name:string,paid_count:int,total_count:int,members:array<int,array{name:string,url:string,is_paid:bool,state:string}>}>>,
+     *   buckets: array<string, array<int,array{name:string,paid_count:int,total_count:int,members:array<int,array{name:string,url:string,is_paid:bool,state:string,is_inactive:bool}>}>>,
      *   bucket_labels: array<string,string>,
      *   empty_companies: int
      * }
@@ -234,6 +234,7 @@ class MyNJILGA_Members_Data {
                 'is_paid'        => $c['state'] === MyNJILGA_My_Membership::STATE_ACTIVE,
                 'is_unpaid'      => $c['state'] === MyNJILGA_My_Membership::STATE_EXPIRED && ! $c['exempt'],
                 'is_exempt'      => (bool) $c['exempt'],
+                'is_inactive'    => ! empty( $c['inactive'] ),
                 'state'          => (string) $c['state'],
                 'trustee_status' => (string) $c['trustee_role'],
                 'payment_method' => self::payment_method( $c ),
@@ -282,8 +283,9 @@ class MyNJILGA_Members_Data {
                 $members[] = [
                     'name'    => (string) $c['name'],
                     'url'     => $urlFor( (int) $cid ),
-                    'is_paid' => $is_paid,
-                    'state'   => (string) $c['state'],
+                    'is_paid'     => $is_paid,
+                    'state'       => (string) $c['state'],
+                    'is_inactive' => ! empty( $c['inactive'] ),
                 ];
             }
 
@@ -406,21 +408,23 @@ class MyNJILGA_Members_Data {
      * The pill for a dues standing on a list row: [ label, Admin UI variant ].
      * $exempt puts the Exempt pill on a Past President or Senior Trustee
      * whatever their dues state, so the Trustees list and the Exempt tile
-     * agree row for row.
+     * agree row for row. $inactive (the contact also carries the Inactive
+     * tag) turns that pill into "Exempt (Inactive)" so a Past President who
+     * owes nothing at all — no dues, no trustee dinner fee — reads apart from
+     * one who still owes the dinner. A paid standing wins over Inactive
+     * (payment beats the tag everywhere else), so a paid row stays "Exempt".
      *
      * @return array{0:string,1:string}
      */
-    public static function dues_pill( string $state, bool $exempt = false ): array {
-        if ( $exempt ) {
-            return [ 'Exempt', 'info' ];
+    public static function dues_pill( string $state, bool $exempt = false, bool $inactive = false ): array {
+        if ( $exempt || $state === MyNJILGA_My_Membership::STATE_EXEMPT ) {
+            return [ $inactive && $state !== MyNJILGA_My_Membership::STATE_ACTIVE ? 'Exempt (Inactive)' : 'Exempt', 'info' ];
         }
         switch ( $state ) {
             case MyNJILGA_My_Membership::STATE_ACTIVE:
                 return [ 'Paid', 'success' ];
             case MyNJILGA_My_Membership::STATE_EXPIRED:
                 return [ 'Unpaid', 'destructive' ];
-            case MyNJILGA_My_Membership::STATE_EXEMPT:
-                return [ 'Exempt', 'info' ];
             case MyNJILGA_My_Membership::STATE_INACTIVE:
                 return [ 'Inactive', 'muted' ];
             default:
@@ -452,8 +456,8 @@ class MyNJILGA_Members_Data {
      *
      * @return array{0:string,1:string} [ label, hex colour ]
      */
-    public static function dues_export( string $state, bool $exempt = false ): array {
-        [ $label, $variant ] = self::dues_pill( $state, $exempt );
+    public static function dues_export( string $state, bool $exempt = false, bool $inactive = false ): array {
+        [ $label, $variant ] = self::dues_pill( $state, $exempt, $inactive );
         $colours = [ 'success' => '#1d6f42', 'destructive' => '#d63638', 'info' => '#2271b1' ];
         return [ $label, $colours[ $variant ] ?? '#999999' ];
     }

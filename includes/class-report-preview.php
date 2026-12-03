@@ -31,7 +31,7 @@ class MyNJILGA_Report_Preview {
                 (string) $r['member'],
                 (string) $r['trustee_status'],
                 (string) $r['firm'],
-                MyNJILGA_Members_Data::dues_pill( (string) $r['state'], ! empty( $r['is_exempt'] ) )[0],
+                MyNJILGA_Members_Data::dues_pill( (string) $r['state'], ! empty( $r['is_exempt'] ), ! empty( $r['is_inactive'] ) )[0],
                 (string) $r['payment_method'],
             ];
         }
