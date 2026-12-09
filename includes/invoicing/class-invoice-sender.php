@@ -47,17 +47,7 @@ class MyNJILGA_Invoice_Sender {
         }
 
         $snapshot = MyNJILGA_Dues_Snapshot::decode( $invoiceRow );
-        $billTo   = MyNJILGA_Dues_Snapshot::bill_to( $invoiceRow );
-        if ( $billTo['email'] === '' && MyNJILGA_Members_Data::fluentcrm_active() ) {
-            $contact = \FluentCrm\App\Models\Subscriber::find( (int) ( $invoiceRow->bill_to_contact_id ?: $invoiceRow->fluentcrm_owner_contact_id ) );
-            if ( $contact ) {
-                $billTo = MyNJILGA_Dues_Snapshot::person( [
-                    'contact_id' => (int) $contact->id,
-                    'name'       => MyNJILGA_Members_Data::display_name( $contact ),
-                    'email'      => (string) ( $contact->email ?? '' ),
-                ] );
-            }
-        }
+        $billTo   = self::resolve_bill_to( $invoiceRow );
         if ( $billTo['email'] === '' ) {
             return [ 'ok' => false, 'error' => 'Bill-to contact not found or has no email on file.' ];
         }
@@ -142,6 +132,29 @@ class MyNJILGA_Invoice_Sender {
             'placeholder' => $placeholder,
             'reminder'    => $variant === self::KIND_REMINDER,
         ];
+    }
+
+    /**
+     * Who the invoice is billed to: the frozen snapshot's bill-to, or — when
+     * that carries no email — the live CRM contact the row points at. Shared
+     * with the payment receipt (MyNJILGA_Payment_Receipt), which goes to the
+     * same person.
+     *
+     * @return array{contact_id:int,name:string,first_name:string,last_name:string,email:string}
+     */
+    public static function resolve_bill_to( object $invoiceRow ): array {
+        $billTo = MyNJILGA_Dues_Snapshot::bill_to( $invoiceRow );
+        if ( $billTo['email'] === '' && MyNJILGA_Members_Data::fluentcrm_active() ) {
+            $contact = \FluentCrm\App\Models\Subscriber::find( (int) ( $invoiceRow->bill_to_contact_id ?: $invoiceRow->fluentcrm_owner_contact_id ) );
+            if ( $contact ) {
+                $billTo = MyNJILGA_Dues_Snapshot::person( [
+                    'contact_id' => (int) $contact->id,
+                    'name'       => MyNJILGA_Members_Data::display_name( $contact ),
+                    'email'      => (string) ( $contact->email ?? '' ),
+                ] );
+            }
+        }
+        return $billTo;
     }
 
     /**
@@ -277,6 +290,17 @@ class MyNJILGA_Invoice_Sender {
     public static function deliver( string $to, string $subject, array $m, array $headers, string $banner = '' ): bool {
         $html = isset( $m['html_in'] ) ? MyNJILGA_Invoice_Email::build_html( (array) $m['html_in'] + [ 'banner' => $banner ] ) : '';
         $text = ( $banner !== '' ? $banner . "\n\n" : '' ) . (string) ( $m['body'] ?? '' );
+        return self::deliver_parts( $to, $subject, $html, $text, $headers );
+    }
+
+    /**
+     * wp_mail() for an HTML message with its plain-text alternative ('' html
+     * = plain text only). The one place that does it: invoices and payment
+     * receipts both go out this way.
+     *
+     * @param array<int,string> $headers
+     */
+    public static function deliver_parts( string $to, string $subject, string $html, string $text, array $headers ): bool {
         if ( $html === '' ) {
             return wp_mail( $to, $subject, $text, $headers );
         }
@@ -337,7 +361,7 @@ class MyNJILGA_Invoice_Sender {
      * @param array<string,string>|null      $override cc_mode / cc_emails / reply_to to use instead of the saved ones (a preview of unsaved edits)
      * @return array<int,string>
      */
-    private static function headers( string $toEmail, array $members, ?array $override = null ): array {
+    public static function headers( string $toEmail, array $members, ?array $override = null ): array {
         $headers = [];
         $mode    = (string) ( $override['cc_mode'] ?? MyNJILGA_Dues_Settings::general( 'send_cc_mode', MyNJILGA_Dues_Settings::CC_OWNER_ONLY ) );
         $cc      = [];

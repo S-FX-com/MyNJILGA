@@ -24,10 +24,11 @@ class MyNJILGA_Dues_Payments_Table {
     const DB_VERSION        = '1.0.0';
 
     // Every row is one of these two. There is no "manual" kind: money
-    // settled by cheque or wire is still a payment, and it reaches this
-    // table the same way any other does — through the invoice.paid
-    // webhook, whether the firm paid online or the invoice was closed
-    // out with Stripe's own "Mark as paid".
+    // settled by cheque or wire is still a payment (method `check`, with
+    // the check number as its reference). It is recorded either by staff
+    // on the Invoicing page (MyNJILGA_Check_Payment), which then closes the
+    // invoice out in Stripe, or — for an invoice closed out with Stripe's
+    // own "Mark as paid" — through the invoice.paid webhook.
     const KIND_PAYMENT = 'payment';
     const KIND_REFUND  = 'refund';
 
@@ -133,6 +134,34 @@ class MyNJILGA_Dues_Payments_Table {
             $out[ (int) $row->invoice_row_id ][] = $row;
         }
         return $out;
+    }
+
+    /**
+     * The payment row (not refund) recorded under this Stripe object id, or
+     * null. How the webhook tells a payment staff already ledgered here —
+     * keyed on the invoice id, as Stripe's own out-of-band event is — from
+     * one it is hearing about first.
+     */
+    public static function find_payment( string $stripeObjectId ) {
+        if ( $stripeObjectId === '' ) {
+            return null;
+        }
+        global $wpdb;
+        $table = self::table_name();
+        $row   = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM $table WHERE stripe_object_id = %s AND kind = %s", $stripeObjectId, self::KIND_PAYMENT ) ); // phpcs:ignore
+        return $row ?: null;
+    }
+
+    /**
+     * Take a row back out. Only for a row this request just wrote, when the
+     * step it was written for (closing the invoice out in Stripe) then
+     * failed — the ledger is otherwise append-only.
+     */
+    public static function delete( int $id ): void {
+        global $wpdb;
+        if ( $id > 0 ) {
+            $wpdb->delete( self::table_name(), [ 'id' => $id ], [ '%d' ] );
+        }
     }
 
     /**

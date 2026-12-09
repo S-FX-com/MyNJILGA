@@ -576,7 +576,20 @@ class MyNJILGA_Stripe_Webhook {
         $piId     = self::extract_ref_id( $dataObject['payment_intent'] ?? null );
         $objectId = $chargeId !== '' ? $chargeId : ( $piId !== '' ? $piId : $invoiceId );
 
-        if ( ! empty( $dataObject['paid_out_of_band'] ) ) {
+        // A payment staff recorded on the Invoicing page ("Record check",
+        // MyNJILGA_Check_Payment) is ledgered under this same object id
+        // BEFORE Stripe is asked to close the invoice out, so this event is
+        // Stripe echoing back what is already booked: leave its off-Stripe
+        // money and method alone, or the check would count twice and read
+        // as "other".
+        $alreadyBooked = ! empty( $dataObject['paid_out_of_band'] )
+            ? MyNJILGA_Dues_Payments_Table::find_payment( $objectId )
+            : null;
+
+        if ( $alreadyBooked ) {
+            $detail  = [ 'method' => (string) $alreadyBooked->method, 'card_brand' => null, 'last4' => null, 'bank_name' => null, 'receipt_url' => null ];
+            $payment = [];
+        } elseif ( ! empty( $dataObject['paid_out_of_band'] ) ) {
             // Closed out with Stripe's own "Mark as paid" — the way a
             // cheque that arrived in the post gets settled. There is no
             // charge or payment_intent to inspect, and Stripe records no
