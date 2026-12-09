@@ -94,6 +94,34 @@ class CheckPaymentTest extends NJILGA_TestCase {
         $this->assertSame( '', MyNJILGA_Check_Payment::receipt_action_label( $this->paid( [ 'status' => 'sent' ] ) ) );
     }
 
+    // ---- A close-out whose answer was lost --------------------------------
+
+    public function testStripeShowingItPaidOutOfBandMeansTheCheckWentThrough(): void {
+        $this->assertTrue( MyNJILGA_Check_Payment::paid_out_of_band_in_stripe( [ 'stripe_status' => 'paid', 'paid_out_of_band' => true ] ) );
+        $this->assertTrue( MyNJILGA_Check_Payment::paid_out_of_band_in_stripe( [ 'status' => 'paid', 'paid_out_of_band' => true ] ) );
+    }
+
+    public function testAnythingElseIsNotProofAndTheLedgerRowGoes(): void {
+        $this->assertFalse( MyNJILGA_Check_Payment::paid_out_of_band_in_stripe( null ), 'Stripe could not be asked' );
+        $this->assertFalse( MyNJILGA_Check_Payment::paid_out_of_band_in_stripe( [ 'stripe_status' => 'open', 'paid_out_of_band' => false ] ), 'still open' );
+        $this->assertFalse( MyNJILGA_Check_Payment::paid_out_of_band_in_stripe( [ 'stripe_status' => 'paid', 'paid_out_of_band' => false ] ), 'paid by card meanwhile: not the check' );
+        $this->assertFalse( MyNJILGA_Check_Payment::paid_out_of_band_in_stripe( [ 'stripe_status' => 'paid' ] ) );
+        $this->assertFalse( MyNJILGA_Check_Payment::paid_out_of_band_in_stripe( [ 'stripe_status' => 'void', 'paid_out_of_band' => true ] ) );
+    }
+
+    // ---- An interrupted recording is put right, never doubled ----------------
+
+    public function testTheOffStripeTotalIsRaisedToTheBookedCheck(): void {
+        $this->assertSame( 20000, MyNJILGA_Stripe_Webhook::repaired_off_stripe_cents( 0, 20000 ), 'the request died before saving the total' );
+    }
+
+    public function testAnAlreadySavedTotalIsLeftAloneNotAddedTwice(): void {
+        $this->assertSame( 20000, MyNJILGA_Stripe_Webhook::repaired_off_stripe_cents( 20000, 20000 ) );
+        $this->assertSame( 20000, MyNJILGA_Stripe_Webhook::repaired_off_stripe_cents( 20000, 20000 ), 'running it again changes nothing' );
+        $this->assertSame( 25000, MyNJILGA_Stripe_Webhook::repaired_off_stripe_cents( 25000, 20000 ), 'never lowered' );
+        $this->assertSame( 0, MyNJILGA_Stripe_Webhook::repaired_off_stripe_cents( 0, -5 ) );
+    }
+
     // ---- The Stripe call ----------------------------------------------------
 
     public function testStripeIsToldTheInvoiceWasPaidOutsideStripe(): void {

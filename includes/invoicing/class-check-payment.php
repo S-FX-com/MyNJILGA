@@ -112,6 +112,20 @@ class MyNJILGA_Check_Payment {
     }
 
     /**
+     * Whether Stripe's own record shows the invoice paid OUT OF BAND — the proof that a close-out
+     * this plugin asked for went through even though the answer to it was lost. A card or bank
+     * payment that landed meanwhile (paid, but not out of band) does not count: the check must
+     * not be booked against money that arrived another way.
+     *
+     * @param array<string,mixed>|null $fetched gateway->fetch_invoice()'s result
+     */
+    public static function paid_out_of_band_in_stripe( ?array $fetched ): bool {
+        return is_array( $fetched )
+            && (string) ( $fetched['stripe_status'] ?? $fetched['status'] ?? '' ) === 'paid'
+            && ! empty( $fetched['paid_out_of_band'] );
+    }
+
+    /**
      * What the paid row offers for a receipt: 'Email receipt' (never sent), 'Resend receipt' (sent
      * before), or '' (none). Only an invoice that was settled OFF Stripe is offered one — a card or
      * ACH payer already has Stripe's own receipt.
@@ -242,12 +256,17 @@ class MyNJILGA_Check_Payment {
         // 2. Close the invoice out in Stripe.
         $closed = MyNJILGA_Invoicing::gateway()->mark_paid_out_of_band( $invoiceId );
         if ( empty( $closed['ok'] ) ) {
-            MyNJILGA_Dues_Payments_Table::delete( (int) $ledgerId );
-            return $out( false, sprintf(
-                '%s would not mark the invoice paid, so nothing was recorded: %s If the invoice was already paid there, run Sync with Stripe.',
-                MyNJILGA_Invoicing::gateway()->name(),
-                (string) ( $closed['error'] ?? 'unknown error.' )
-            ) );
+            // A failure is not always a refusal: a timeout or server error can come back after
+            // Stripe already accepted the close-out. Ask Stripe where the invoice stands before
+            // throwing the check's details away — if it IS paid out of band, the check is real.
+            if ( ! self::paid_out_of_band_in_stripe( MyNJILGA_Invoicing::gateway()->fetch_invoice( $invoiceId ) ) ) {
+                MyNJILGA_Dues_Payments_Table::delete( (int) $ledgerId );
+                return $out( false, sprintf(
+                    '%s would not mark the invoice paid, so nothing was recorded: %s If the invoice was already paid there, run Sync with Stripe.',
+                    MyNJILGA_Invoicing::gateway()->name(),
+                    (string) ( $closed['error'] ?? 'unknown error.' )
+                ) );
+            }
         }
 
         // 3. Settle it here — unless the webhook beat us to it. From here on the check is real money

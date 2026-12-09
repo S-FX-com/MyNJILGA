@@ -235,6 +235,9 @@ class MyNJILGA_Stripe_Reconciler {
             if ( $booked ) {
                 $payment       = [];
                 $settledMethod = (string) $booked->method;
+                MyNJILGA_Dues_Invoice_Table::update_gateway_fields( $rowId, [
+                    'paid_off_stripe_cents' => MyNJILGA_Stripe_Webhook::repaired_off_stripe_cents( (int) ( $invoiceRow->paid_off_stripe_cents ?? 0 ), (int) $booked->amount_cents ),
+                ] );
             } elseif ( ! empty( $fetched['paid_out_of_band'] ) ) {
                 // The same case the webhook handles: closed out with
                 // Stripe's own "Mark as paid" rather than through this

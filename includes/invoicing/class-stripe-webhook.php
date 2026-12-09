@@ -544,6 +544,17 @@ class MyNJILGA_Stripe_Webhook {
         return $localBalanceCents > 0 ? $localBalanceCents : max( 0, $stripeAmountPaid );
     }
 
+    /**
+     * The off-Stripe total for an invoice whose payment is ALREADY in the ledger (a check recorded
+     * on the Invoicing page): at least what that ledger entry says. Normally the row already holds
+     * it and this changes nothing; if the request that recorded the check was cut off before it
+     * saved the total, this is what puts it right. Idempotent — never adds, only raises to the
+     * booked amount.
+     */
+    public static function repaired_off_stripe_cents( int $currentCents, int $bookedCents ): int {
+        return max( $currentCents, $bookedCents, 0 );
+    }
+
     private static function handle_invoice_paid( string $eventId, array $dataObject, bool $livemode ): void {
         // An online join's post-payment invoice is settled by the join's
         // own fulfillment and nowhere else — this generic path would book
@@ -661,6 +672,9 @@ class MyNJILGA_Stripe_Webhook {
         // and didn't.
         if ( isset( $offStripeCents ) ) {
             $rowFields['paid_off_stripe_cents'] = (int) ( $row->paid_off_stripe_cents ?? 0 ) + $offStripeCents;
+        } elseif ( $alreadyBooked ) {
+            // Already ledgered here: add nothing, but make sure the total reflects it.
+            $rowFields['paid_off_stripe_cents'] = self::repaired_off_stripe_cents( (int) ( $row->paid_off_stripe_cents ?? 0 ), (int) $alreadyBooked->amount_cents );
         }
 
         MyNJILGA_Dues_Invoice_Table::update_gateway_fields( (int) $row->id, $rowFields );
