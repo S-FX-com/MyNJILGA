@@ -614,6 +614,34 @@ class MyNJILGA_Stripe_Invoice_Gateway implements MyNJILGA_Invoice_Gateway, MyNJI
         }
     }
 
+    /**
+     * Stripe's "Mark as paid": POST /invoices/{id}/pay with
+     * paid_out_of_band. Stripe records no payment method of its own for it
+     * and fires invoice.paid with paid_out_of_band set — the webhook
+     * handler recognises a payment this plugin already ledgered
+     * (MyNJILGA_Check_Payment) and books nothing a second time.
+     *
+     * @return array{ok:bool,error?:string}
+     */
+    public function mark_paid_out_of_band( string $invoiceId ): array {
+        try {
+            $client = $this->client();
+            if ( $client === null || $invoiceId === '' ) {
+                return [ 'ok' => false, 'error' => 'Stripe is not connected.' ];
+            }
+
+            $resp = $client->request( 'POST', '/invoices/' . rawurlencode( $invoiceId ) . '/pay', [ 'paid_out_of_band' => true ], [
+                'idempotency_key' => 'njilga-oob-' . $invoiceId,
+            ] );
+            if ( ! $resp['ok'] ) {
+                return [ 'ok' => false, 'error' => $resp['error'] !== '' ? $resp['error'] : 'Stripe could not mark the invoice paid.' ];
+            }
+            return [ 'ok' => true ];
+        } catch ( \Throwable $e ) {
+            return [ 'ok' => false, 'error' => $e->getMessage() ];
+        }
+    }
+
     // -------------------------------------------------------------------------
     // Checkout (MyNJILGA_Checkout_Gateway) — online joins
     // -------------------------------------------------------------------------

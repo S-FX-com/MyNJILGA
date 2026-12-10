@@ -93,6 +93,17 @@ interface MyNJILGA_Invoice_Gateway {
     public function void_invoice( string $invoiceId ): array;
 
     /**
+     * Close an open invoice out as paid OUTSIDE the gateway — a check,
+     * wire or cash that reached the office. The gateway keeps the invoice
+     * as paid (so it can't be paid twice online) and fires its normal
+     * "invoice paid" event; the money itself never passes through it.
+     * Settles the whole invoice: a partial payment can't be recorded.
+     *
+     * @return array{ok:bool,error?:string}
+     */
+    public function mark_paid_out_of_band( string $invoiceId ): array;
+
+    /**
      * Full normalized live state of an invoice, for reconciliation — same
      * shape family as invoice_status() (status/stripe_status/
      * amount_due_cents/amount_paid_cents/total_cents are always present)

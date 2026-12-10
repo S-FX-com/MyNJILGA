@@ -225,7 +225,20 @@ class MyNJILGA_Stripe_Reconciler {
 
         // 3a — missed-webhook safety net: Stripe shows paid, we don't yet.
         if ( $missedPayment ) {
-            if ( ! empty( $fetched['paid_out_of_band'] ) ) {
+            // A payment staff recorded here ("Record check") whose Stripe
+            // close-out or settlement was cut short is already in the
+            // ledger: settle it, but book no second payment or off-Stripe
+            // total (the same guard the webhook applies).
+            $booked = ! empty( $fetched['paid_out_of_band'] )
+                ? MyNJILGA_Dues_Payments_Table::find_payment( self::best_effort_object_id( $fetched, $invoiceId ) )
+                : null;
+            if ( $booked ) {
+                $payment       = [];
+                $settledMethod = (string) $booked->method;
+                MyNJILGA_Dues_Invoice_Table::update_gateway_fields( $rowId, [
+                    'paid_off_stripe_cents' => MyNJILGA_Stripe_Webhook::repaired_off_stripe_cents( (int) ( $invoiceRow->paid_off_stripe_cents ?? 0 ), (int) $booked->amount_cents ),
+                ] );
+            } elseif ( ! empty( $fetched['paid_out_of_band'] ) ) {
                 // The same case the webhook handles: closed out with
                 // Stripe's own "Mark as paid" rather than through this
                 // plugin. Resolved identically — same amount rule, same

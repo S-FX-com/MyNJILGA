@@ -34,11 +34,13 @@
  *            stripe_status; UNIQUE (company, year, invoice_kind, bill_to,
  *            livemode) — a test-mode and a live-mode row for the same
  *            firm/year must not collide.
+ *   1.3.0  + receipt_sent_at — when the payment receipt was last emailed
+ *            to the bill-to contact (MyNJILGA_Payment_Receipt).
  */
 class MyNJILGA_Dues_Invoice_Table {
 
     const OPTION_DB_VERSION = 'njilga_dues_db_version';
-    const DB_VERSION        = '1.2.0';
+    const DB_VERSION        = '1.3.0';
 
     const STATUS_DRAFT         = 'draft';
     const STATUS_APPROVED      = 'approved';
@@ -184,6 +186,7 @@ class MyNJILGA_Dues_Invoice_Table {
             downgraded_at DATETIME NULL,
             voided_at DATETIME NULL,
             last_synced_at DATETIME NULL,
+            receipt_sent_at DATETIME NULL,
             PRIMARY KEY  (id),
             UNIQUE KEY firm_year_kind_billto (fluentcrm_company_id, dues_year, invoice_kind, bill_to_contact_id, livemode),
             KEY gateway_invoice (gateway_invoice_id),
@@ -1283,6 +1286,7 @@ class MyNJILGA_Dues_Invoice_Table {
             'finalized_at'           => '%s',
             'last_error'             => '%s',
             'due_date'               => '%s',
+            'receipt_sent_at'        => '%s',
         ];
 
         $data   = [];

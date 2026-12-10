@@ -39,6 +39,8 @@ class MyNJILGA_Page_Invoicing {
     const ACTION_REISSUE    = 'my_njilga_dues_reissue';
     const ACTION_UPDATE     = 'my_njilga_dues_update';
     const ACTION_INDIVIDUAL = 'my_njilga_dues_individual';
+    const ACTION_CHECK      = 'my_njilga_dues_check';
+    const ACTION_RECEIPT    = 'my_njilga_dues_receipt';
 
     /** How long a "Generate emails" selection waits for staff on the review screen. */
     const EMAIL_BATCH_TTL = 6 * HOUR_IN_SECONDS;
@@ -114,6 +116,11 @@ class MyNJILGA_Page_Invoicing {
         }
         if ( $view === 'update' ) {
             self::render_update_review( $duesYear );
+            echo '</div>';
+            return;
+        }
+        if ( $view === 'check' ) {
+            self::render_check_review( $duesYear, $liveMode );
             echo '</div>';
             return;
         }
@@ -547,11 +554,12 @@ class MyNJILGA_Page_Invoicing {
 
             case 'created':
                 return sprintf(
-                    '<button type="button" class="njilga-btn njilga-btn-primary njilga-btn-sm" data-send="%d" title="Read the email, then send it">Email</button> %s %s %s %s %s %s',
+                    '<button type="button" class="njilga-btn njilga-btn-primary njilga-btn-sm" data-send="%d" title="Read the email, then send it">Email</button> %s %s %s %s %s %s %s',
                     $rowId,
                     self::view_link( $link ),
                     self::pdf_link( $pdf ),
                     self::copy_link_button( $row ),
+                    self::check_button( $row ),
                     self::update_button( $row ),
                     self::void_button( $row ),
                     self::sync_button( $rowId )
@@ -568,11 +576,12 @@ class MyNJILGA_Page_Invoicing {
 
             case 'scheduled':
                 return sprintf(
-                    '<span class="njilga-dim njilga-inline-status">%s Email scheduled</span> %s %s %s %s %s %s',
+                    '<span class="njilga-dim njilga-inline-status">%s Email scheduled</span> %s %s %s %s %s %s %s',
                     self::icon( 'calendar' ),
                     self::view_link( $link ),
                     self::pdf_link( $pdf ),
                     self::copy_link_button( $row ),
+                    self::check_button( $row ),
                     self::update_button( $row ),
                     self::void_button( $row ),
                     self::sync_button( $rowId )
@@ -580,11 +589,12 @@ class MyNJILGA_Page_Invoicing {
 
             case 'sent':
                 return sprintf(
-                    '%s %s %s <button type="button" class="njilga-btn njilga-btn-ghost njilga-btn-sm" data-send="%d" title="Read the email, then send it again">Email again</button> %s %s %s',
+                    '%s %s %s <button type="button" class="njilga-btn njilga-btn-ghost njilga-btn-sm" data-send="%d" title="Read the email, then send it again">Email again</button> %s %s %s %s',
                     self::view_link( $link ),
                     self::pdf_link( $pdf ),
                     self::copy_link_button( $row ),
                     $rowId,
+                    self::check_button( $row ),
                     self::update_button( $row ),
                     self::void_button( $row ),
                     self::sync_button( $rowId )
@@ -606,6 +616,7 @@ class MyNJILGA_Page_Invoicing {
             case 'voided':
             case 'uncollectible':
                 $move = MyNJILGA_Paid_Year_Move::offered( $row ) ? ' ' . self::move_paid_button( $row ) : '';
+                $move .= self::receipt_button( $row );
                 if ( $c['status'] === 'voided' && MyNJILGA_Invoice_Reissue::refusal( $row ) === '' ) {
                     $move .= ' ' . MyNJILGA_Admin_UI::action_form(
                         self::ACTION_REISSUE,
@@ -681,6 +692,35 @@ class MyNJILGA_Page_Invoicing {
             'outline',
             '',
             $text,
+            'sm'
+        );
+    }
+
+    /** "Record check" — opens the review screen; nothing changes until it is confirmed there. '' where a check can't be recorded. */
+    private static function check_button( object $row ): string {
+        if ( MyNJILGA_Check_Payment::refusal( $row ) !== '' ) {
+            return '';
+        }
+        return sprintf(
+            '<a class="njilga-btn njilga-btn-outline njilga-btn-sm" href="%s" title="A check arrived for this invoice: record it, give everyone on it their paid status, and email the receipt">Record check</a>',
+            esc_url( self::page_url( (int) $row->dues_year, [ 'view' => 'check', 'row' => (int) $row->id ] ) )
+        );
+    }
+
+    /** "Email receipt" / "Resend receipt" on an invoice that was paid outside Stripe; '' otherwise. A single POST behind a confirm(). */
+    private static function receipt_button( object $row ): string {
+        $label = MyNJILGA_Check_Payment::receipt_action_label( $row );
+        if ( $label === '' ) {
+            return '';
+        }
+        $to = MyNJILGA_Dues_Snapshot::bill_to( $row )['email'];
+        return ' ' . MyNJILGA_Admin_UI::action_form(
+            self::ACTION_RECEIPT,
+            $label,
+            [ 'row_id' => (int) $row->id, 'dues_year' => (int) $row->dues_year ],
+            'outline',
+            '',
+            sprintf( '%s a payment receipt for this invoice to %s?', $label === 'Email receipt' ? 'Email' : 'Email again', $to !== '' ? $to : 'the bill-to contact' ),
             'sm'
         );
     }
@@ -1741,6 +1781,99 @@ JS;
         echo '</div>';
     }
 
+    /**
+     * Record check: the review screen. A check number and the date it arrived, whether to email the
+     * receipt, the receipt as it will read, and what confirming does. Nothing changes until the
+     * button at the bottom is pressed.
+     */
+    private static function render_check_review( int $duesYear, bool $live ): void {
+        $rowId = isset( $_GET['row'] ) ? (int) $_GET['row'] : 0; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+        printf( '<p class="njilga-back"><a href="%s">&larr; Back to %d invoicing</a></p>', esc_url( self::page_url( $duesYear ) ), $duesYear );
+        echo '<h1 class="njilga-title">Record Check</h1>';
+
+        $row = $rowId > 0 ? MyNJILGA_Dues_Invoice_Table::get( $rowId ) : null;
+        if ( ! $row ) {
+            MyNJILGA_Admin_UI::callout( 'That invoice was not found.', 'warning' );
+            return;
+        }
+        $why = MyNJILGA_Check_Payment::refusal( $row );
+        if ( $why !== '' ) {
+            MyNJILGA_Admin_UI::callout( esc_html( $why ), 'warning' );
+            return;
+        }
+
+        $firm    = MyNJILGA_Dues_Snapshot::company_name( $row );
+        $number  = (string) ( $row->gateway_invoice_number ?? '' );
+        $balance = MyNJILGA_Check_Payment::balance_cents( $row );
+        $money   = MyNJILGA_Invoicing::money( $balance );
+        $members = count( MyNJILGA_Dues_Snapshot::decode( $row )['members'] );
+        $today   = (string) current_time( 'Y-m-d' );
+        $billTo  = MyNJILGA_Invoice_Sender::resolve_bill_to( $row );
+
+        printf(
+            '<p class="njilga-subtitle"><strong>%s</strong> &mdash; the %d invoice%s. A check for the full balance reached the office: record it here rather than in the Stripe Dashboard, and the firm goes through the same paid steps an online payment gets.</p>',
+            esc_html( $firm ),
+            (int) $row->dues_year,
+            $number !== '' ? ' ' . esc_html( $number ) : ''
+        );
+
+        MyNJILGA_Admin_UI::stat_cards( [
+            [ 'label' => 'Invoice total',        'value' => MyNJILGA_Invoicing::money( (int) $row->total_amount_cents ), 'variant' => 'default', 'icon' => 'file' ],
+            [ 'label' => 'Check to record',      'value' => $money, 'variant' => 'info', 'icon' => 'receipt' ],
+            [ 'label' => 'People marked current', 'value' => (string) $members, 'variant' => 'default', 'icon' => 'users' ],
+        ], 3 );
+
+        // The receipt, as it will read (the check number is a placeholder until it is typed).
+        $payment  = [ 'method' => MyNJILGA_Check_Payment::METHOD, 'reference' => '[check number]', 'amount_cents' => $balance, 'occurred_at' => $today ];
+        $receipt  = MyNJILGA_Payment_Receipt::compose( $row, $payment );
+        $canEmail = $live && ! empty( $receipt['ok'] );
+
+        MyNJILGA_Admin_UI::section( '1. The check', 'Both are kept on the payment record, and the check number appears on the receipt. Partial payments can\'t be recorded: Stripe closes the invoice out for its whole balance, so leave the invoice open until the rest arrives.' );
+        echo '<div class="njilga-card njilga-card-pad">';
+        printf(
+            '<form method="post" action="%s" class="njilga-confirm-form" onsubmit="return confirm(%s)">',
+            esc_url( admin_url( 'admin-post.php' ) ),
+            esc_attr( "'" . esc_js( sprintf( 'Record this check for %s? The invoice is closed out as paid in Stripe, everyone on it is marked current, and this cannot be undone here.', $money ) ) . "'" )
+        );
+        printf( '<input type="hidden" name="action" value="%s"><input type="hidden" name="row_id" value="%d"><input type="hidden" name="dues_year" value="%d">%s', esc_attr( self::ACTION_CHECK ), (int) $row->id, (int) $row->dues_year, wp_nonce_field( self::ACTION_CHECK, '_wpnonce', true, false ) );
+        echo '<div class="njilga-inline-fields">';
+        echo '<div class="njilga-field"><label for="njilga-check-number"><strong>Check number</strong></label><input type="text" id="njilga-check-number" name="check_number" maxlength="' . (int) MyNJILGA_Check_Payment::MAX_REFERENCE . '" required autocomplete="off"></div>';
+        printf( '<div class="njilga-field"><label for="njilga-check-date"><strong>Date received</strong></label><input type="date" id="njilga-check-date" name="received_on" value="%1$s" max="%1$s" required></div>', esc_attr( $today ) );
+        echo '</div>';
+        if ( $canEmail ) {
+            printf(
+                '<p><label class="njilga-check-label"><input type="checkbox" name="send_receipt" value="1" checked> Email a receipt to <strong>%s</strong> (%s)</label></p>',
+                esc_html( (string) $billTo['name'] ),
+                esc_html( (string) $billTo['email'] )
+            );
+        } elseif ( ! $live ) {
+            echo '<p class="njilga-help">Stripe is in Test mode, and nothing is emailed to firms in Test mode, so no receipt will be sent.</p>';
+        } else {
+            printf( '<p class="njilga-help">No receipt can be emailed: %s Add an email to the bill-to contact, then use <strong>Email receipt</strong> on the paid invoice.</p>', esc_html( (string) ( $receipt['error'] ?? '' ) ) );
+        }
+        echo '<div class="njilga-actions">';
+        echo '<button type="submit" class="njilga-btn njilga-btn-primary">' . MyNJILGA_Admin_UI::icon( 'receipt' ) . ' Record check and mark paid</button>';
+        printf( '<a class="njilga-btn njilga-btn-outline" href="%s">Cancel</a>', esc_url( self::page_url( $duesYear ) ) );
+        echo '</div></form></div>';
+
+        // 2. The receipt.
+        if ( ! empty( $receipt['ok'] ) ) {
+            MyNJILGA_Admin_UI::section( '2. The receipt', 'Built by the code that sends it. The check number and date you enter above go where the placeholder is.' );
+            echo '<div class="njilga-card njilga-card-pad">';
+            MyNJILGA_Page_Launch::render_message( $receipt );
+            echo '</div>';
+        }
+
+        // 3. What confirming does.
+        MyNJILGA_Admin_UI::section( '3. When you confirm' );
+        echo '<div class="njilga-card njilga-card-pad"><ol class="njilga-list">';
+        printf( '<li>The check is written to the payment record: <strong>%s</strong>, check number, date received, and you as the person who recorded it.</li>', esc_html( $money ) );
+        printf( '<li>Stripe is asked to mark invoice %s paid outside Stripe, so it can\'t also be paid online. If Stripe refuses, <strong>nothing is recorded</strong>.</li>', esc_html( $number !== '' ? $number : 'on file' ) );
+        printf( '<li>Everyone on the invoice (%d) gets the Dues Paid %d tag and the paid tag, their category\'s Member tag and WordPress role, exactly as for an online payment; a note is added to the firm\'s Company record.</li>', $members, (int) $row->dues_year );
+        echo '<li>The receipt is emailed, if ticked. If it can\'t be sent the payment still stands, and <strong>Email receipt</strong> on the paid invoice tries again.</li>';
+        echo '</ol></div>';
+    }
+
     /** The way in to the members-without-a-firm list. Static: the list itself is read only when opened. */
     private static function render_nofirm_entry( int $duesYear ): void {
         printf(
@@ -2304,6 +2437,9 @@ JS;
             'updated_quiet'   => 'success',
             'individual_added' => 'success',
             'individual_none'  => 'warning',
+            'check_recorded'  => 'success',
+            'check_warn'      => 'warning',
+            'receipt_sent'    => 'success',
             'email_test_sent' => 'success',
             'invoice_moved'   => 'success',
             'wiped_partial'   => 'warning',
@@ -2424,6 +2560,19 @@ JS;
                 return $syncMsg;
             case 'voided_invoice':
                 return 'Invoice voided.';
+            case 'check_recorded':
+            case 'check_warn':
+                $amount  = MyNJILGA_Invoicing::money( $g( 'cents' ) );
+                $receipt = [
+                    'sent'     => isset( $_GET['to'] ) ? ' A receipt was emailed to ' . sanitize_email( wp_unslash( (string) $_GET['to'] ) ) . '.' : ' A receipt was emailed.',
+                    'declined' => ' No receipt was emailed, as you chose. "Email receipt" on the paid invoice sends one any time.',
+                    'test'     => ' No receipt was emailed: nothing is emailed to firms in Test mode.',
+                    'failed'   => ' The receipt was NOT emailed — see below.',
+                ][ $gs( 'receipt' ) ] ?? '';
+                $detail = ( $msg === 'check_warn' && isset( $_GET['detail'] ) ) ? ' ' . sanitize_text_field( wp_unslash( $_GET['detail'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+                return sprintf( 'Check recorded: the invoice is paid (%s) and everyone on it is marked current.%s%s', $amount, $receipt, $detail );
+            case 'receipt_sent':
+                return sprintf( 'Receipt emailed%s.', isset( $_GET['to'] ) ? ' to ' . sanitize_email( wp_unslash( (string) $_GET['to'] ) ) : '' ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
             case 'individual_added':
             case 'individual_none':
                 return MyNJILGA_Individual_Invoicing::summary( [
@@ -3251,6 +3400,41 @@ JS;
         );
 
         self::redirect( $duesYear, [ 'msg' => 'voided_invoice' ] );
+    }
+
+    /** Record check: the review screen's confirm button. See MyNJILGA_Check_Payment for what it does and in what order. */
+    public static function handle_check(): void {
+        self::guard( self::ACTION_CHECK );
+        $rowId = isset( $_POST['row_id'] ) ? (int) $_POST['row_id'] : 0;
+        $raw   = [
+            'check_number' => isset( $_POST['check_number'] ) ? sanitize_text_field( wp_unslash( (string) $_POST['check_number'] ) ) : '',
+            'received_on'  => isset( $_POST['received_on'] ) ? sanitize_text_field( wp_unslash( (string) $_POST['received_on'] ) ) : '',
+        ];
+        $r    = MyNJILGA_Check_Payment::record( $rowId, $raw, ! empty( $_POST['send_receipt'] ), get_current_user_id() );
+        $year = $r['year'] > 0 ? $r['year'] : self::post_year();
+        // Values are rawurlencoded: add_query_arg() does not encode them.
+        if ( ! $r['ok'] ) {
+            // Back to the review screen when it was something staff typed, with the reason on top.
+            self::redirect( $year, [ 'msg' => 'error', 'detail' => rawurlencode( $r['error'] ) ] );
+        }
+        self::redirect( $year, [
+            'msg'     => $r['warning'] !== '' ? 'check_warn' : 'check_recorded',
+            'cents'   => $r['amount_cents'],
+            'receipt' => $r['receipt'],
+            'to'      => rawurlencode( $r['to'] ),
+            'detail'  => rawurlencode( $r['warning'] ),
+        ] );
+    }
+
+    /** Email receipt / Resend receipt on a paid invoice. */
+    public static function handle_receipt(): void {
+        self::guard( self::ACTION_RECEIPT );
+        $r    = MyNJILGA_Check_Payment::resend_receipt( isset( $_POST['row_id'] ) ? (int) $_POST['row_id'] : 0 );
+        $year = $r['year'] > 0 ? $r['year'] : self::post_year();
+        if ( ! $r['ok'] ) {
+            self::redirect( $year, [ 'msg' => 'error', 'detail' => rawurlencode( $r['error'] ) ] );
+        }
+        self::redirect( $year, [ 'msg' => 'receipt_sent', 'to' => rawurlencode( $r['to'] ) ] );
     }
 
     // -------------------------------------------------------------------------

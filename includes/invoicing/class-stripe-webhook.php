@@ -544,6 +544,17 @@ class MyNJILGA_Stripe_Webhook {
         return $localBalanceCents > 0 ? $localBalanceCents : max( 0, $stripeAmountPaid );
     }
 
+    /**
+     * The off-Stripe total for an invoice whose payment is ALREADY in the ledger (a check recorded
+     * on the Invoicing page): at least what that ledger entry says. Normally the row already holds
+     * it and this changes nothing; if the request that recorded the check was cut off before it
+     * saved the total, this is what puts it right. Idempotent — never adds, only raises to the
+     * booked amount.
+     */
+    public static function repaired_off_stripe_cents( int $currentCents, int $bookedCents ): int {
+        return max( $currentCents, $bookedCents, 0 );
+    }
+
     private static function handle_invoice_paid( string $eventId, array $dataObject, bool $livemode ): void {
         // An online join's post-payment invoice is settled by the join's
         // own fulfillment and nowhere else — this generic path would book
@@ -576,7 +587,20 @@ class MyNJILGA_Stripe_Webhook {
         $piId     = self::extract_ref_id( $dataObject['payment_intent'] ?? null );
         $objectId = $chargeId !== '' ? $chargeId : ( $piId !== '' ? $piId : $invoiceId );
 
-        if ( ! empty( $dataObject['paid_out_of_band'] ) ) {
+        // A payment staff recorded on the Invoicing page ("Record check",
+        // MyNJILGA_Check_Payment) is ledgered under this same object id
+        // BEFORE Stripe is asked to close the invoice out, so this event is
+        // Stripe echoing back what is already booked: leave its off-Stripe
+        // money and method alone, or the check would count twice and read
+        // as "other".
+        $alreadyBooked = ! empty( $dataObject['paid_out_of_band'] )
+            ? MyNJILGA_Dues_Payments_Table::find_payment( $objectId )
+            : null;
+
+        if ( $alreadyBooked ) {
+            $detail  = [ 'method' => (string) $alreadyBooked->method, 'card_brand' => null, 'last4' => null, 'bank_name' => null, 'receipt_url' => null ];
+            $payment = [];
+        } elseif ( ! empty( $dataObject['paid_out_of_band'] ) ) {
             // Closed out with Stripe's own "Mark as paid" — the way a
             // cheque that arrived in the post gets settled. There is no
             // charge or payment_intent to inspect, and Stripe records no
@@ -648,6 +672,9 @@ class MyNJILGA_Stripe_Webhook {
         // and didn't.
         if ( isset( $offStripeCents ) ) {
             $rowFields['paid_off_stripe_cents'] = (int) ( $row->paid_off_stripe_cents ?? 0 ) + $offStripeCents;
+        } elseif ( $alreadyBooked ) {
+            // Already ledgered here: add nothing, but make sure the total reflects it.
+            $rowFields['paid_off_stripe_cents'] = self::repaired_off_stripe_cents( (int) ( $row->paid_off_stripe_cents ?? 0 ), (int) $alreadyBooked->amount_cents );
         }
 
         MyNJILGA_Dues_Invoice_Table::update_gateway_fields( (int) $row->id, $rowFields );
