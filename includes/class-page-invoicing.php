@@ -503,7 +503,7 @@ class MyNJILGA_Page_Invoicing {
 
         $duesCell = $cents > 0 ? esc_html( MyNJILGA_Invoicing::money( $cents ) ) : '<span class="njilga-dim">—</span>';
 
-        echo '<tr class="njilga-row" data-id="' . $rowId . '" data-name="' . esc_attr( strtolower( $name ) ) . '" data-people="' . esc_attr( self::people_search_text( $snapshot ) ) . '" data-bucket="' . esc_attr( $c['bucket'] ) . '" data-status="' . esc_attr( $c['status'] ) . '" data-skey="' . esc_attr( self::status_key( $c ) ) . '" data-createable="' . ( $createable ? '1' : '0' ) . '" data-unemailed="' . ( MyNJILGA_Dues_Invoice_Table::is_unemailed( $row ) ? '1' : '0' ) . '" data-emailfailed="' . ( MyNJILGA_Dues_Invoice_Table::email_failed( $row ) ? '1' : '0' ) . '">';
+        echo '<tr class="njilga-row" data-id="' . $rowId . '" data-name="' . esc_attr( strtolower( $name ) ) . '" data-people="' . esc_attr( MyNJILGA_Dues_Snapshot::people_search_text( $snapshot ) ) . '" data-bucket="' . esc_attr( $c['bucket'] ) . '" data-status="' . esc_attr( $c['status'] ) . '" data-skey="' . esc_attr( self::status_key( $c ) ) . '" data-createable="' . ( $createable ? '1' : '0' ) . '" data-unemailed="' . ( MyNJILGA_Dues_Invoice_Table::is_unemailed( $row ) ? '1' : '0' ) . '" data-emailfailed="' . ( MyNJILGA_Dues_Invoice_Table::email_failed( $row ) ? '1' : '0' ) . '">';
         echo '<td class="njilga-col-check">' . $checkCell . '</td>';
         printf(
             '<td class="njilga-firmcell"><button type="button" class="njilga-firmname njilga-expand" data-id="%d"><span class="njilga-firm-label">%s</span>%s</button>%s%s</td>',
@@ -527,37 +527,6 @@ class MyNJILGA_Page_Invoicing {
         echo '<tr class="njilga-preview" data-for="' . $rowId . '" hidden><td colspan="8">';
         self::preview_card( $row, $snapshot, $c );
         echo '</td></tr>';
-    }
-
-    /**
-     * Who is on this firm's invoice, as text the search box can match: every rostered member, the firm
-     * owner and whoever it bills, each as "Name <email>", joined by "|". Kept in its original case so the
-     * page can show the person who matched; the script lowercases to compare.
-     *
-     * @param array<string,mixed> $snapshot
-     */
-    private static function people_search_text( array $snapshot ): string {
-        $people = [];
-        $add    = static function ( $p ) use ( &$people ): void {
-            if ( ! is_array( $p ) ) {
-                return;
-            }
-            $name  = trim( (string) ( $p['name'] ?? '' ) );
-            if ( $name === '' ) {
-                $name = trim( (string) ( $p['first_name'] ?? '' ) . ' ' . (string) ( $p['last_name'] ?? '' ) );
-            }
-            $email = trim( (string) ( $p['email'] ?? '' ) );
-            $label = trim( $name . ( $email !== '' ? ' <' . $email . '>' : '' ) );
-            if ( $label !== '' ) {
-                $people[ strtolower( $label ) ] = str_replace( '|', ' ', $label );
-            }
-        };
-        foreach ( (array) ( $snapshot['members'] ?? [] ) as $m ) {
-            $add( $m );
-        }
-        $add( $snapshot['owner'] ?? null );
-        $add( $snapshot['bill_to'] ?? null );
-        return implode( '|', $people );
     }
 
     /**
