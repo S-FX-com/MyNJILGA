@@ -65,6 +65,9 @@ class MyNJILGA_Page_Payments {
     const WRITEOFF_STATUSES   = MyNJILGA_Ledger_Totals::WRITEOFF_STATUSES;
     const AGING_BUCKET_LABELS = MyNJILGA_Ledger_Totals::AGING_BUCKET_LABELS;
 
+    /** Under a firm's name; the script fills it in when a person, not the firm, is what the search matched. */
+    const MATCH_LINE = '<span class="njilga-subline njilga-matchline" hidden></span>';
+
     const METHODS = [ 'card', 'us_bank_account', 'check', 'cash', 'wire', 'other' ];
 
     /**
@@ -247,6 +250,7 @@ class MyNJILGA_Page_Payments {
             'hostedUrl' => (string) ( $row->hosted_invoice_url ?? '' ),
             'pdfUrl'    => (string) ( $row->invoice_pdf_url ?? '' ),
             'billTo'    => self::bill_to_label( $row ),
+            'people'    => MyNJILGA_Dues_Snapshot::people_search_text( MyNJILGA_Dues_Snapshot::decode( $row ) ),
         ];
     }
 
@@ -268,7 +272,12 @@ class MyNJILGA_Page_Payments {
             // each person is their own group, not all of them one "firm" named for whoever came first.
             $cid = $company > 0 ? $company : 'p' . (int) ( $l['billToId'] ?? 0 );
             if ( ! isset( $firms[ $cid ] ) ) {
-                $firms[ $cid ] = [ 'companyId' => $company, 'name' => $l['firm'], 'years' => [], 'outstandingCents' => 0 ];
+                $firms[ $cid ] = [ 'companyId' => $company, 'name' => $l['firm'], 'years' => [], 'outstandingCents' => 0, 'people' => [] ];
+            }
+            foreach ( explode( '|', (string) ( $l['people'] ?? '' ) ) as $person ) {
+                if ( $person !== '' ) {
+                    $firms[ $cid ]['people'][ strtolower( $person ) ] = $person;
+                }
             }
             $y = $l['year'];
             if ( ! isset( $firms[ $cid ]['years'][ $y ] ) ) {
@@ -341,6 +350,7 @@ class MyNJILGA_Page_Payments {
                     $members[ $cid ] = [
                         'contactId' => $cid,
                         'name'      => (string) ( $m['name'] ?? '' ),
+                        'email'     => (string) ( $m['email'] ?? '' ),
                         'firm'      => $l['firm'],
                         'years'     => [],
                     ];
@@ -434,7 +444,7 @@ class MyNJILGA_Page_Payments {
         echo '<div class="njilga-card"><div class="njilga-toolbar">';
 
         printf(
-            '<div class="njilga-search">%s<input type="text" id="njilga-pay-search" placeholder="Search law firms…" autocomplete="off"></div>',
+            '<div class="njilga-search">%s<input type="text" id="njilga-pay-search" placeholder="Search law firms or people…" autocomplete="off"></div>',
             self::icon( 'search' )
         );
 
@@ -537,7 +547,7 @@ class MyNJILGA_Page_Payments {
             : ( $l['invoiceId'] !== '' ? '…' . substr( $l['invoiceId'], -8 ) : '—' );
 
         printf(
-            '<tr class="njilga-row" data-id="%1$d" data-firm="%2$s" data-year="%3$d" data-status="%4$s" data-method="%5$s" data-paiddate="%6$s" data-duedate="%7$s" data-overdue="%8$s" data-due-cents="%9$d" data-paid-cents="%10$d" data-total-cents="%11$d">',
+            '<tr class="njilga-row" data-id="%1$d" data-firm="%2$s" data-people="%12$s" data-year="%3$d" data-status="%4$s" data-method="%5$s" data-paiddate="%6$s" data-duedate="%7$s" data-overdue="%8$s" data-due-cents="%9$d" data-paid-cents="%10$d" data-total-cents="%11$d">',
             $id,
             esc_attr( strtolower( $l['firm'] ) ),
             $l['year'],
@@ -548,10 +558,11 @@ class MyNJILGA_Page_Payments {
             ( $l['ageBucket'] !== '' && $l['ageBucket'] !== 'notyet' ) ? '1' : '0',
             $l['due'],
             $l['paid'],
-            $l['total']
+            $l['total'],
+            esc_attr( (string) ( $l['people'] ?? '' ) )
         );
 
-        printf( '<td class="njilga-firmcell"><span class="njilga-firmname">%s</span></td>', esc_html( $l['firm'] ) );
+        printf( '<td class="njilga-firmcell"><span class="njilga-firmname">%s</span>%s</td>', esc_html( $l['firm'] ), self::MATCH_LINE );
         printf( '<td>%d</td>', $l['year'] );
         printf( '<td>%s</td>', esc_html( $invoiceNo ) );
         printf( '<td>%s</td>', esc_html( $l['billTo'] ) );
@@ -732,8 +743,8 @@ class MyNJILGA_Page_Payments {
         }
 
         foreach ( $firms as $f ) {
-            printf( '<tr class="njilga-row" data-firm="%s">', esc_attr( strtolower( $f['name'] ) ) );
-            printf( '<td class="njilga-firmcell"><span class="njilga-firmname">%s</span></td>', esc_html( $f['name'] ) );
+            printf( '<tr class="njilga-row" data-firm="%s" data-people="%s">', esc_attr( strtolower( $f['name'] ) ), esc_attr( implode( '|', (array) ( $f['people'] ?? [] ) ) ) );
+            printf( '<td class="njilga-firmcell"><span class="njilga-firmname">%s</span>%s</td>', esc_html( $f['name'] ), self::MATCH_LINE );
             echo '<td><div class="njilga-chips">';
             foreach ( $f['years'] as $year => $yr ) {
                 [ $label, $variant ] = self::firm_verdict_pill( $yr['verdict'] );
@@ -787,7 +798,7 @@ class MyNJILGA_Page_Payments {
         }
 
         foreach ( $members as $m ) {
-            printf( '<tr class="njilga-row" data-firm="%s" data-member="%s">', esc_attr( strtolower( $m['firm'] ) ), esc_attr( strtolower( $m['name'] ) ) );
+            printf( '<tr class="njilga-row" data-firm="%s" data-member="%s">', esc_attr( strtolower( $m['firm'] ) ), esc_attr( strtolower( trim( $m['name'] . ' ' . ( $m['email'] ?? '' ) ) ) ) );
             printf( '<td>%s</td>', esc_html( $m['name'] ) );
             printf( '<td>%s</td>', esc_html( $m['firm'] ) );
             echo '<td><div class="njilga-chips">';
@@ -868,15 +879,16 @@ class MyNJILGA_Page_Payments {
         $invoiceNo   = $l['invoiceNo'] !== '' ? $l['invoiceNo'] : ( $l['invoiceId'] !== '' ? '…' . substr( $l['invoiceId'], -8 ) : '—' );
 
         printf(
-            '<tr class="njilga-row" data-firm="%s" data-year="%d" data-status="%s" data-method="%s" data-overdue="%s" data-due-cents="%d">',
+            '<tr class="njilga-row" data-firm="%s" data-people="%s" data-year="%d" data-status="%s" data-method="%s" data-overdue="%s" data-due-cents="%d">',
             esc_attr( strtolower( $l['firm'] ) ),
+            esc_attr( (string) ( $l['people'] ?? '' ) ),
             $l['year'],
             esc_attr( $l['status'] ),
             esc_attr( $l['method'] ),
             ( $l['ageBucket'] !== '' && $l['ageBucket'] !== 'notyet' ) ? '1' : '0',
             $l['due']
         );
-        printf( '<td class="njilga-firmcell"><span class="njilga-firmname">%s</span></td>', esc_html( $l['firm'] ) );
+        printf( '<td class="njilga-firmcell"><span class="njilga-firmname">%s</span>%s</td>', esc_html( $l['firm'] ), self::MATCH_LINE );
         printf( '<td>%s</td>', esc_html( $invoiceNo ) );
         echo '<td>' . MyNJILGA_Admin_UI::pill( $statusLabel, $statusVariant ) . '</td>';
         echo '<td>' . ( $methodLabel !== '' ? MyNJILGA_Admin_UI::pill( $methodLabel, 'outline' ) : MyNJILGA_Admin_UI::blank() ) . '</td>';
@@ -1027,6 +1039,29 @@ class MyNJILGA_Page_Payments {
     state.overdueOnly=ov?ov.checked:false;
   }
 
+  // The search finds a firm by its name or by anyone on it (a member, the owner, whoever it bills — by name
+  // or email): a row's data-people is those "Name <email>" entries joined by "|".
+  function personHit(r){
+    if(!state.q||r.dataset.people===undefined) return '';
+    var list=r.dataset.people.split('|');
+    for(var i=0;i<list.length;i++){ if(list[i]&&list[i].toLowerCase().indexOf(state.q)!==-1) return list[i]; }
+    return '';
+  }
+  function firmOk(r){
+    if(!state.q||r.dataset.firm===undefined) return true;
+    return r.dataset.firm.indexOf(state.q)!==-1||personHit(r)!=='';
+  }
+  // When it's a person who matched rather than the firm's name, say who, so the row isn't a mystery.
+  function showMatchLines(rows){
+    rows.forEach(function(r){
+      var el=r.querySelector('.njilga-matchline');
+      if(!el) return;
+      var who=(state.q&&r.dataset.firm!==undefined&&r.dataset.firm.indexOf(state.q)===-1)?personHit(r):'';
+      el.textContent=who?('Matched: '+who):'';
+      el.hidden=!who;
+    });
+  }
+
   // Shared predicate for an invoice-shaped row (By-invoice + Aging):
   // year/status/method/firm-search/overdue-only. Paid-date range is
   // checked separately (dateOk) since Aging rows are never paid and
@@ -1035,7 +1070,7 @@ class MyNJILGA_Page_Payments {
     if(state.years.size && !state.years.has(el.dataset.year)) return false;
     if(state.status!=='all' && el.dataset.status!==undefined && el.dataset.status!==state.status) return false;
     if(state.method!=='all' && el.dataset.method!==undefined && el.dataset.method!==state.method) return false;
-    if(state.q && el.dataset.firm!==undefined && el.dataset.firm.indexOf(state.q)===-1) return false;
+    if(!firmOk(el)) return false;
     if(state.overdueOnly && el.dataset.overdue!==undefined && el.dataset.overdue!=='1') return false;
     return true;
   }
@@ -1067,7 +1102,7 @@ class MyNJILGA_Page_Payments {
     var tab=activeTab();
     if(tab==='firm'||tab==='member'){
       if(state.years.size && !state.years.has(r.dataset.year)) return false;
-      if(state.q && r.dataset.firm!==undefined && r.dataset.firm.indexOf(state.q)===-1) return false;
+      if(!firmOk(r)) return false;
       return true;
     }
     return commonOk(r)&&dateOk(r);
@@ -1199,7 +1234,7 @@ class MyNJILGA_Page_Payments {
   function applyChipRows(rows,matchExtra,noResultsEl){
     var visible=0;
     rows.forEach(function(r){
-      var firmOk = !state.q || r.dataset.firm.indexOf(state.q)>-1 || (matchExtra && matchExtra(r));
+      var rowOk = !state.q || firmOk(r) || (matchExtra && matchExtra(r));
       var chips=r.querySelectorAll('.njilga-chip-year');
       var anyVisible = chips.length===0;
       chips.forEach(function(c){
@@ -1207,13 +1242,13 @@ class MyNJILGA_Page_Payments {
         c.hidden=!show;
         if(show) anyVisible=true;
       });
-      var show=(firmOk && anyVisible);
+      var show=(rowOk && anyVisible);
       r.hidden = !show;
       if(show) visible++;
     });
     if(noResultsEl) noResultsEl.hidden=(visible!==0);
   }
-  function applyFirm(){ applyChipRows(firmRows,null,firmNoResultsEl); }
+  function applyFirm(){ applyChipRows(firmRows,null,firmNoResultsEl); showMatchLines(firmRows); }
   function applyMember(){ applyChipRows(memberRows,function(r){ return r.dataset.member && r.dataset.member.indexOf(state.q)>-1; },memberNoResultsEl); }
 
   function applyAll(){
@@ -1221,6 +1256,8 @@ class MyNJILGA_Page_Payments {
     invPage.page=1;
     applyInvoice();
     applyAging();
+    showMatchLines(invRows);
+    showMatchLines(Array.prototype.slice.call(document.querySelectorAll('[data-panel="aging"] tr.njilga-row')));
     applyFirm();
     applyMember();
     recomputeStats();

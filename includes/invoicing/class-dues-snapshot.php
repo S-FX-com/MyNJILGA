@@ -106,6 +106,37 @@ class MyNJILGA_Dues_Snapshot {
         return self::decode( $rowOrJson )['members'];
     }
 
+    /**
+     * Who is on this invoice, as text a search box can match: every rostered member, the owner and whoever it
+     * bills, each as "Name <email>", joined by "|". Kept in its original case so a page can show the person
+     * who matched; the script lowercases to compare.
+     *
+     * @param array<string,mixed> $snapshot a decoded snapshot
+     */
+    public static function people_search_text( array $snapshot ): string {
+        $people = [];
+        $add    = static function ( $p ) use ( &$people ): void {
+            if ( ! is_array( $p ) ) {
+                return;
+            }
+            $name = trim( (string) ( $p['name'] ?? '' ) );
+            if ( $name === '' ) {
+                $name = trim( (string) ( $p['first_name'] ?? '' ) . ' ' . (string) ( $p['last_name'] ?? '' ) );
+            }
+            $email = trim( (string) ( $p['email'] ?? '' ) );
+            $label = trim( $name . ( $email !== '' ? ' <' . $email . '>' : '' ) );
+            if ( $label !== '' ) {
+                $people[ strtolower( $label ) ] = str_replace( '|', ' ', $label );
+            }
+        };
+        foreach ( (array) ( $snapshot['members'] ?? [] ) as $m ) {
+            $add( $m );
+        }
+        $add( $snapshot['owner'] ?? null );
+        $add( $snapshot['bill_to'] ?? null );
+        return implode( '|', $people );
+    }
+
     public static function company_name( $rowOrJson ): string {
         $s = self::decode( $rowOrJson );
         $name = (string) ( $s['company']['name'] ?? '' );

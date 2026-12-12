@@ -1,6 +1,6 @@
 <?php
 /**
- * The Invoicing search box also finds a firm by the people on it. What the page's script does with the text is
+ * The Invoicing and Payments search boxes also find a firm by the people on it. What the page's script does with the text is
  * exercised in a browser; what can be pinned here is the text itself: members, owner and bill-to, by name and email.
  */
 declare( strict_types=1 );
@@ -10,9 +10,7 @@ require_once dirname( __DIR__ ) . '/includes/class-page-invoicing.php';
 class InvoicingPeopleSearchTest extends NJILGA_TestCase {
 
     private function text( array $snapshot ): string {
-        $m = new ReflectionMethod( MyNJILGA_Page_Invoicing::class, 'people_search_text' );
-        $m->setAccessible( true );
-        return (string) $m->invoke( null, $snapshot );
+        return MyNJILGA_Dues_Snapshot::people_search_text( $snapshot );
     }
 
     public function testMembersOwnerAndBillToAreAllSearchable(): void {
