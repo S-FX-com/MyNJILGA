@@ -330,7 +330,7 @@ class MyNJILGA_Page_Invoicing {
         // Toolbar: search + status filter + refresh.
         echo '<div class="njilga-toolbar">';
         printf(
-            '<div class="njilga-search">%s<input type="text" id="njilga-search" placeholder="Search law firms…" autocomplete="off"></div>',
+            '<div class="njilga-search">%s<input type="text" id="njilga-search" placeholder="Search law firms or people…" autocomplete="off"></div>',
             self::icon( 'search' )
         );
         // The options are built in the page's script from the tab being looked at (see buildStatusOptions()): each tab
@@ -503,7 +503,7 @@ class MyNJILGA_Page_Invoicing {
 
         $duesCell = $cents > 0 ? esc_html( MyNJILGA_Invoicing::money( $cents ) ) : '<span class="njilga-dim">—</span>';
 
-        echo '<tr class="njilga-row" data-id="' . $rowId . '" data-name="' . esc_attr( strtolower( $name ) ) . '" data-bucket="' . esc_attr( $c['bucket'] ) . '" data-status="' . esc_attr( $c['status'] ) . '" data-skey="' . esc_attr( self::status_key( $c ) ) . '" data-createable="' . ( $createable ? '1' : '0' ) . '" data-unemailed="' . ( MyNJILGA_Dues_Invoice_Table::is_unemailed( $row ) ? '1' : '0' ) . '" data-emailfailed="' . ( MyNJILGA_Dues_Invoice_Table::email_failed( $row ) ? '1' : '0' ) . '">';
+        echo '<tr class="njilga-row" data-id="' . $rowId . '" data-name="' . esc_attr( strtolower( $name ) ) . '" data-people="' . esc_attr( self::people_search_text( $snapshot ) ) . '" data-bucket="' . esc_attr( $c['bucket'] ) . '" data-status="' . esc_attr( $c['status'] ) . '" data-skey="' . esc_attr( self::status_key( $c ) ) . '" data-createable="' . ( $createable ? '1' : '0' ) . '" data-unemailed="' . ( MyNJILGA_Dues_Invoice_Table::is_unemailed( $row ) ? '1' : '0' ) . '" data-emailfailed="' . ( MyNJILGA_Dues_Invoice_Table::email_failed( $row ) ? '1' : '0' ) . '">';
         echo '<td class="njilga-col-check">' . $checkCell . '</td>';
         printf(
             '<td class="njilga-firmcell"><button type="button" class="njilga-firmname njilga-expand" data-id="%d"><span class="njilga-firm-label">%s</span>%s</button>%s%s</td>',
@@ -513,7 +513,7 @@ class MyNJILGA_Page_Invoicing {
             $selfBilled
                 ? MyNJILGA_Admin_UI::contact_icon_link( (int) $row->bill_to_contact_id, $name )
                 : MyNJILGA_Admin_UI::company_icon_link( (int) $row->fluentcrm_company_id, $name ),
-            $subline
+            $subline . '<span class="njilga-subline njilga-matchline" hidden></span>'
         );
         echo '<td class="njilga-col-num">' . ( $memberCnt > 0 ? (int) $memberCnt : '<span class="njilga-dim">0</span>' ) . '</td>';
         echo '<td class="njilga-col-num">' . $duesCell . '</td>';
@@ -527,6 +527,37 @@ class MyNJILGA_Page_Invoicing {
         echo '<tr class="njilga-preview" data-for="' . $rowId . '" hidden><td colspan="8">';
         self::preview_card( $row, $snapshot, $c );
         echo '</td></tr>';
+    }
+
+    /**
+     * Who is on this firm's invoice, as text the search box can match: every rostered member, the firm
+     * owner and whoever it bills, each as "Name <email>", joined by "|". Kept in its original case so the
+     * page can show the person who matched; the script lowercases to compare.
+     *
+     * @param array<string,mixed> $snapshot
+     */
+    private static function people_search_text( array $snapshot ): string {
+        $people = [];
+        $add    = static function ( $p ) use ( &$people ): void {
+            if ( ! is_array( $p ) ) {
+                return;
+            }
+            $name  = trim( (string) ( $p['name'] ?? '' ) );
+            if ( $name === '' ) {
+                $name = trim( (string) ( $p['first_name'] ?? '' ) . ' ' . (string) ( $p['last_name'] ?? '' ) );
+            }
+            $email = trim( (string) ( $p['email'] ?? '' ) );
+            $label = trim( $name . ( $email !== '' ? ' <' . $email . '>' : '' ) );
+            if ( $label !== '' ) {
+                $people[ strtolower( $label ) ] = str_replace( '|', ' ', $label );
+            }
+        };
+        foreach ( (array) ( $snapshot['members'] ?? [] ) as $m ) {
+            $add( $m );
+        }
+        $add( $snapshot['owner'] ?? null );
+        $add( $snapshot['bill_to'] ?? null );
+        return implode( '|', $people );
     }
 
     /**
@@ -2645,8 +2676,28 @@ JS;
     if(state.status==='unemailed'){ if(r.dataset.unemailed!=='1') return false; }
     else if(state.status==='emailfailed'){ if(r.dataset.emailfailed!=='1') return false; }
     else if(state.status!=='all'&&r.dataset.skey!==state.status) return false;
-    if(state.q&&r.dataset.name.indexOf(state.q)===-1) return false;
+    if(state.q&&r.dataset.name.indexOf(state.q)===-1&&!personMatch(r)) return false;
     return true;
+  }
+  // The search also finds a firm by anyone on it — a member, the owner, whoever it bills — by name or email.
+  function peopleOf(r){
+    if(!r._people){ r._people=(r.dataset.people||'').split('|').filter(Boolean); }
+    return r._people;
+  }
+  function personMatch(r){
+    var list=peopleOf(r);
+    for(var i=0;i<list.length;i++){ if(list[i].toLowerCase().indexOf(state.q)!==-1) return list[i]; }
+    return '';
+  }
+  // When it's a person who matched (not the firm's name), say who, so the row isn't a mystery.
+  function showMatches(){
+    rows.forEach(function(r){
+      var el=r.querySelector('.njilga-matchline');
+      if(!el) return;
+      var who=(state.q&&r.dataset.name.indexOf(state.q)===-1)?personMatch(r):'';
+      el.textContent=who?('Matched: '+who):'';
+      el.hidden=!who;
+    });
   }
   // The status list is the tab's own: only statuses that tab has, with how many.
   function buildStatusOptions(){
@@ -2688,6 +2739,7 @@ JS;
     if(state.page<1) state.page=1;
     var start=(state.page-1)*state.per, end=start+state.per;
 
+    showMatches();
     rows.forEach(function(r){ r.hidden=true; if(previews[r.dataset.id]) previews[r.dataset.id].hidden=true; });
     filtered.forEach(function(r,i){
       if(i>=start&&i<end){
